@@ -95,6 +95,10 @@
     }
 
 
+    .number-filter-input { width: 220px; max-width: 100%; }
+    .filter-feedback { margin: -6px 0 18px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .ball.filter-hit { background: var(--red); color: #fff; }
+
     .lucky-wrap {
       margin-bottom: 20px;
     }
@@ -631,6 +635,11 @@
         placeholder="全部"
       />
 
+      <label for="numberFilterInput" class="filter-label">主號碼篩選：</label>
+      <input id="numberFilterInput" class="filter-input number-filter-input" type="text"
+        placeholder="例如：8 18" aria-describedby="numberFilterFeedback" />
+      <button id="clearNumberFilterBtn" class="compare-btn" type="button">清除號碼</button>
+
       <label for="zoneFilterSelect" class="filter-label">分區篩選：</label>
       <select id="zoneFilterSelect" class="filter-input">
         <option value="">全部</option>
@@ -642,6 +651,8 @@
       </select>
     </div>
 
+
+    <div id="numberFilterFeedback" class="filter-feedback" role="status" aria-live="polite">輸入 1 個或以上主號碼，以空格或逗號分隔；只顯示同時包含全部輸入號碼嘅期數（不包括 Bonus）。</div>
 
     <div class="lucky-wrap">
       <div class="lucky-grid">
@@ -744,6 +755,26 @@
       return rows.slice(0, limit);
     }
 
+
+    function parseFilterNumbers(input) {
+      const normalized = input.normalize("NFKC").trim();
+      if (!normalized) return { numbers: [] };
+      const tokens = normalized.split(/[\s,，、;；]+/).filter(Boolean);
+      if (!tokens.length || tokens.some(token => !/^\d+$/.test(token))) {
+        return { error: "請輸入整數，以空格或逗號分隔，例如：8 18。" };
+      }
+      const numbers = [...new Set(tokens.map(Number))];
+      if (numbers.some(n => n < 1 || n > 49)) {
+        return { error: "主號碼必須介乎 1 至 49。" };
+      }
+      if (numbers.length > 6) return { error: "每期只有 6 個主號碼，請最多輸入 6 個不同號碼。" };
+      return { numbers: numbers.sort((a, b) => a - b) };
+    }
+
+    function matchesFilterNumbers(row, numbers) {
+      const mainNumbers = Array.from({ length: 6 }, (_, i) => Number(row["n" + (i + 1)]));
+      return numbers.every(n => mainNumbers.includes(n));
+    }
 
     function randomPick(arr) {
       if (!arr.length) return null;
@@ -1206,7 +1237,11 @@
 
       const selectedZone = document.getElementById("zoneFilterSelect")?.value || "";
 
+      const parsedFilter = parseFilterNumbers(document.getElementById("numberFilterInput").value);
+      const filterNumbers = parsedFilter.numbers || [];
+      document.getElementById("numberFilterInput").setAttribute("aria-invalid", String(Boolean(parsedFilter.error)));
       const tableRows = rows.filter(row => {
+        if (parsedFilter.error || !matchesFilterNumbers(row, filterNumbers)) return false;
         if (!selectedZone) return true;
 
         const rowNums = [];
@@ -1217,6 +1252,11 @@
 
         return getZoneCountValue(rowNums) === parseInt(selectedZone, 10);
       });
+
+      const feedback = document.getElementById("numberFilterFeedback");
+      feedback.textContent = parsedFilter.error || (filterNumbers.length
+        ? `主號碼同時包含 ${filterNumbers.join("、")}：共 ${tableRows.length} 期${selectedZone ? "（已套用分區篩選）" : ""}。以下表格顯示符合條件嘅期數；上方統計維持原有統計範圍。`
+        : `輸入 1 個或以上主號碼，以空格或逗號分隔；只顯示同時包含全部輸入號碼嘅期數（不包括 Bonus）。目前顯示 ${tableRows.length} 期。`);
 
       let html = `
         <table class="main-table">
@@ -1239,7 +1279,7 @@
       tableRows.forEach(row => {
         let ballsHtml = "";
         for (let i = 1; i <= 6; i++) {
-          ballsHtml += `<span class="ball main-ball">${safe(row["n" + i])}</span>`;
+          ballsHtml += `<span class="ball main-ball${filterNumbers.includes(Number(row["n" + i])) ? " filter-hit" : ""}">${safe(row["n" + i])}</span>`;
         }
 
         const goldBallHtml = safe(row.gold_ball_number) !== "-"
@@ -1271,6 +1311,9 @@
         `;
       });
 
+      if (!tableRows.length) {
+        html += `<tr><td colspan="9" class="empty-note">${parsedFilter.error ? "請修正上方輸入嘅主號碼。" : "冇符合篩選條件嘅期數。"}</td></tr>`;
+      }
       html += `</tbody></table>`;
       document.getElementById('table-wrap').innerHTML = html;
     }
@@ -1289,6 +1332,13 @@
         }
 
         renderAll(rows);
+
+        document.getElementById("numberFilterInput").addEventListener("input", () => renderAll(rows));
+        document.getElementById("clearNumberFilterBtn").addEventListener("click", () => {
+          document.getElementById("numberFilterInput").value = "";
+          renderAll(rows);
+          document.getElementById("numberFilterInput").focus();
+        });
 
         document.getElementById("drawLimitInput").addEventListener("input", () => {
           renderAll(rows);
